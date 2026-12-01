@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>喝水打卡</title>
+<style>
+  :root{
+    --bg:#f2f7fb; --card:#ffffff; --text:#1c2b3a; --sub:#7a8ca0;
+    --blue:#2f80ed; --blue-light:#e3effd; --done:#27ae60; --line:#e4ecf4;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  body{font-family:-apple-system,"PingFang SC","Helvetica Neue",sans-serif;background:var(--bg);color:var(--text);min-height:100vh;display:flex;justify-content:center}
+  .app{width:100%;max-width:420px;padding:24px 20px 40px}
+  h1{font-size:20px;text-align:center;margin-bottom:4px}
+  .date{text-align:center;color:var(--sub);font-size:13px;margin-bottom:20px}
+  .card{background:var(--card);border-radius:16px;padding:24px 20px;border:1px solid var(--line);margin-bottom:16px}
+  .progress-num{text-align:center;font-size:44px;font-weight:700}
+  .progress-num small{font-size:18px;color:var(--sub);font-weight:400}
+  .progress-sub{text-align:center;color:var(--sub);font-size:13px;margin-top:4px}
+  .cups{display:flex;justify-content:center;gap:10px;margin:20px 0 4px;flex-wrap:wrap}
+  .cup{width:34px;height:44px;border:2px solid var(--line);border-radius:4px 4px 10px 10px;position:relative;overflow:hidden;background:#fbfdff}
+  .cup .fill{position:absolute;left:0;right:0;bottom:0;height:0;background:var(--blue);transition:height .3s}
+  .cup.full .fill{height:78%}
+  .btn{display:block;width:100%;padding:16px;border:none;border-radius:14px;font-size:18px;font-weight:600;cursor:pointer;background:var(--blue);color:#fff;margin-top:16px}
+  .btn:active{opacity:.85}
+  .btn.done{background:var(--done)}
+  .row{display:flex;gap:10px;margin-top:10px}
+  .btn-sm{flex:1;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--sub);font-size:14px;cursor:pointer}
+  .log-title{font-size:14px;color:var(--sub);margin-bottom:8px}
+  .log{list-style:none}
+  .log li{display:flex;justify-content:space-between;padding:8px 2px;border-bottom:1px solid var(--line);font-size:14px}
+  .log li:last-child{border-bottom:none}
+  .log .del{color:#e05a5a;cursor:pointer;font-size:13px}
+  .empty{color:var(--sub);font-size:13px;text-align:center;padding:8px 0}
+  .stats{display:flex;text-align:center}
+  .stats div{flex:1}
+  .stats b{display:block;font-size:22px}
+  .stats span{font-size:12px;color:var(--sub)}
+  .toast{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);background:rgba(28,43,58,.9);color:#fff;padding:10px 18px;border-radius:20px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .3s}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>💧 喝水打卡</h1>
+  <div class="date" id="date"></div>
+
+  <div class="card">
+    <div class="progress-num"><span id="count">0</span><small> / 6 杯</small></div>
+    <div class="progress-sub" id="ml">0 ml / 1800 ml（每杯约300ml）</div>
+    <div class="cups" id="cups"></div>
+    <button class="btn" id="add">喝一杯 +1</button>
+    <div class="row">
+      <button class="btn-sm" id="undo">撤销一杯</button>
+      <button class="btn-sm" id="reset">清零今天</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div><b id="streak">0</b><span>连续达标天数</span></div>
+      <div><b id="total-days">0</b><span>累计达标天数</span></div>
+      <div><b id="total-cups">0</b><span>累计杯数</span></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="log-title">今日记录</div>
+    <ul class="log" id="log"></ul>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const GOAL = 6, ML_PER_CUP = 300;
+const KEY = 'water-tracker-v1';
+const store = JSON.parse(localStorage.getItem(KEY) || '{}'); // { 'YYYY-MM-DD': ['09:12', ...] }
+
+function today(){
+  const d = new Date();
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+}
+function save(){ localStorage.setItem(KEY, JSON.stringify(store)); }
+function cups(){ return store[today()] || []; }
+
+function toast(msg){
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(()=>t.classList.remove('show'), 1600);
+}
+
+function stats(){
+  const days = Object.keys(store).filter(d=>store[d].length>=GOAL).sort();
+  let totalCups = 0;
+  Object.values(store).forEach(a=>totalCups+=a.length);
+  // streak: count back from today (today counts if reached, else start yesterday)
+  let streak = 0, d = new Date();
+  const key = x=>x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
+  if((store[key(d)]||[]).length < GOAL) d.setDate(d.getDate()-1);
+  while((store[key(d)]||[]).length >= GOAL){ streak++; d.setDate(d.getDate()-1); }
+  document.getElementById('streak').textContent = streak;
+  document.getElementById('total-days').textContent = days.length;
+  document.getElementById('total-cups').textContent = totalCups;
+}
+
+function render(){
+  const n = cups().length;
+  document.getElementById('date').textContent = today();
+  document.getElementById('count').textContent = n;
+  document.getElementById('ml').textContent = Math.min(n,GOAL)*ML_PER_CUP + (n>GOAL?'（已超额 '+(n-GOAL)+' 杯）':'') + ' ml / 1800 ml（每杯约300ml）';
+  const cupsEl = document.getElementById('cups');
+  cupsEl.innerHTML = '';
+  for(let i=0;i<Math.max(GOAL,n);i++){
+    const c = document.createElement('div');
+    c.className = 'cup'+(i<n?' full':'');
+    c.innerHTML = '<div class="fill"></div>';
+    cupsEl.appendChild(c);
+  }
+  const btn = document.getElementById('add');
+  btn.textContent = n>=GOAL ? '今日已达标 ✓ 再来一杯' : '喝一杯 +1';
+  btn.classList.toggle('done', n>=GOAL);
+  const log = document.getElementById('log');
+  log.innerHTML = '';
+  if(n===0){ log.innerHTML = '<div class="empty">还没有记录，喝第一杯吧</div>'; }
+  cups().forEach((time,i)=>{
+    const li = document.createElement('li');
+    li.innerHTML = '<span>第 '+(i+1)+' 杯 · '+time+'</span><span class="del" data-i="'+i+'">删除</span>';
+    log.appendChild(li);
+  });
+  stats();
+}
+
+document.getElementById('add').onclick = ()=>{
+  const d = new Date();
+  const t = String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  (store[today()] = cups()).push(t);
+  save(); render();
+  const n = cups().length;
+  toast(n===GOAL ? '🎉 今日 1.8L 达标！' : '已记录第 '+n+' 杯');
+};
+document.getElementById('undo').onclick = ()=>{
+  if(cups().length===0) return toast('今天还没有记录');
+  cups().pop(); save(); render();
+};
+document.getElementById('reset').onclick = ()=>{
+  if(cups().length===0) return;
+  if(confirm('确定清零今天的记录？')){ store[today()] = []; save(); render(); }
+};
+document.getElementById('log').onclick = e=>{
+  if(e.target.classList.contains('del')){
+    cups().splice(+e.target.dataset.i,1); save(); render();
+  }
+};
+render();
+// cross-midnight refresh
+setInterval(()=>{ if(document.getElementById('date').textContent!==today()) render(); }, 60000);
+</script>
+</body>
+</html>
